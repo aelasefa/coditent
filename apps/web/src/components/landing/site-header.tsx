@@ -23,7 +23,7 @@ export function SiteHeader({ variant = "standard" }: { variant?: "standard" | "h
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [entranceReady, setEntranceReady] = useState(false);
-  const [hasStoredSession, setHasStoredSession] = useState<boolean | null>(null);
+  const [hasStoredSession, setHasStoredSession] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const mobileMenuId = useId();
@@ -32,13 +32,13 @@ export function SiteHeader({ variant = "standard" }: { variant?: "standard" | "h
   const meQuery = useQuery({
     queryKey: ["me"],
     queryFn: getMe,
-    enabled: hasStoredSession === true,
+    enabled: hasStoredSession,
     retry: false,
     staleTime: 0,
     refetchOnMount: "always",
   });
+  // Keep public links usable even if the session request never completes.
   const currentUser = hasStoredSession && !meQuery.isError ? meQuery.data : undefined;
-  const authPending = hasStoredSession === null || (hasStoredSession && meQuery.isLoading);
   const accountHref = currentUser ? getAuthenticatedDestination(currentUser) : "/login";
 
   useEffect(() => {
@@ -134,8 +134,6 @@ export function SiteHeader({ variant = "standard" }: { variant?: "standard" | "h
             >
               <Avatar src={currentUser.avatar_url} name={currentUser.full_name} size="md" className={styles.homeProfileAvatar} />
             </Link>
-          ) : authPending ? (
-            <span className={styles.homeAuthPlaceholder} aria-hidden="true" />
           ) : (
             <>
               <Link href="/login" className={floating ? styles.homeLogin : "rounded-lg px-3.5 py-2 text-sm font-medium text-foreground-secondary hover:text-foreground"}>
@@ -157,8 +155,6 @@ export function SiteHeader({ variant = "standard" }: { variant?: "standard" | "h
             >
               <Avatar src={currentUser.avatar_url} name={currentUser.full_name} size="sm" className={styles.homeProfileAvatar} />
             </Link>
-          ) : authPending ? (
-            <span className={styles.homeMobileAuthPlaceholder} aria-hidden="true" />
           ) : (
             <Link href={floating ? "/register" : "/login"} className={floating ? styles.homeCta : "rounded-lg px-3 py-2 text-sm font-medium text-foreground-secondary"}>
               {floating ? "Get Started" : "Log in"}
@@ -198,8 +194,6 @@ export function SiteHeader({ variant = "standard" }: { variant?: "standard" | "h
                 </span>
                 <span aria-hidden="true">↗</span>
               </Link>
-            ) : authPending ? (
-              <span className={`${styles.homeMobileLogin} ${styles.homeMobileAccountPlaceholder}`} aria-hidden="true" />
             ) : (
               <Link href="/login" onClick={() => setOpen(false)} className={styles.homeMobileLogin}>
                 Log in <span aria-hidden="true">↗</span>
@@ -220,8 +214,6 @@ export function SiteHeader({ variant = "standard" }: { variant?: "standard" | "h
                 <Avatar src={currentUser.avatar_url} name={currentUser.full_name} size="sm" />
                 <span>{currentUser.full_name}</span>
               </Link>
-            ) : authPending ? (
-              <span className="mt-2 h-12 rounded-lg bg-surface-secondary" aria-hidden="true" />
             ) : (
               <Link href="/register" onClick={() => setOpen(false)} className="mt-2 rounded-lg bg-primary px-3 py-3 text-center text-[15px] font-semibold text-primary-foreground">
                 Get Started
