@@ -1,25 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { test } from "node:test";
-import vm from "node:vm";
-import ts from "typescript";
-
-const require = createRequire(import.meta.url);
-
-function loadSource(path, mocks) {
-  const filename = new URL(path, import.meta.url);
-  const { outputText } = ts.transpileModule(readFileSync(filename, "utf8"), {
-    fileName: filename.pathname,
-    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
-  });
-  const loadedModule = { exports: {} };
-  vm.runInNewContext(outputText, {
-    module: loadedModule, exports: loadedModule.exports, process,
-    require: (name) => Object.hasOwn(mocks, name) ? mocks[name] : require(name),
-  });
-  return loadedModule.exports;
-}
+import { loadSource } from "./load-source.mjs";
 
 test("API uses the shared client and clears credentials only after successful revocation", async () => {
   const calls = [];

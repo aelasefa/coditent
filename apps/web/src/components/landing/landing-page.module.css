@@ -501,7 +501,6 @@
 .homeProfileLink:active { transform: translateY(0); }
 .homeProfileLink:focus-visible { outline: 3px solid rgb(25 77 56 / 24%); outline-offset: 2px; }
 .homeProfileAvatar { box-shadow: 0 0 0 2px #fffefa, 0 0 0 3px rgb(25 77 56 / 16%); }
-.homeAuthPlaceholder { display: block; width: 164px; height: 44px; flex-shrink: 0; }
 .homeCta { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0.6rem 1.15rem; border-radius: 999px; background: #194d38; color: white; font-size: 0.8rem; font-weight: 700; white-space: nowrap; box-shadow: 0 2px 5px rgb(25 77 56 / 12%); transition: background-color 220ms ease, transform 220ms var(--nav-ease); }
 .homeCta:hover { background: #123e2d; transform: translateY(-2px); }
 .homeCta:active { transform: translateY(0); }
@@ -531,8 +530,6 @@
 .homeMobileAccountIdentity > span { display: grid; min-width: 0; gap: 0.1rem; }
 .homeMobileAccountIdentity strong { overflow: hidden; color: #173d2c; font-size: 0.9rem; text-overflow: ellipsis; white-space: nowrap; }
 .homeMobileAccountIdentity small { color: #617266; font-size: 0.72rem; font-weight: 500; }
-.homeMobileAccountPlaceholder { display: block; min-height: 56px; }
-.homeMobileAuthPlaceholder { display: block; width: 44px; height: 44px; flex-shrink: 0; }
 
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   .homeMobilePanel { -webkit-backdrop-filter: blur(22px) saturate(140%); backdrop-filter: blur(22px) saturate(140%); }
