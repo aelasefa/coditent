@@ -116,6 +116,22 @@ def test_image_deployment_reconciles_and_safely_reloads_host_waf() -> None:
     assert "restoring previous configuration" in script
 
 
+def test_image_deployment_reclaims_space_safely_before_pull() -> None:
+    script = (REPO_ROOT / "scripts" / "deploy-production-image.sh").read_text()
+
+    assert "docker container prune --force" in script
+    assert "docker builder prune --all --force" in script
+    assert "docker image prune --all --force" in script
+    assert "docker volume prune" not in script
+    assert script.index("reclaim_docker_space\n") < script.index(
+        'docker compose pull "${IMAGE_SERVICES[@]}"'
+    )
+    assert script.index('docker compose pull "${IMAGE_SERVICES[@]}"') < script.index(
+        'set_image_in_env "$IMAGE_URI"',
+        script.index('docker compose pull "${IMAGE_SERVICES[@]}"'),
+    )
+
+
 def test_ci_builds_immutable_api_image_and_deploys_without_ssh() -> None:
     workflow = (REPO_ROOT / ".github" / "workflows" / "deploy.yml").read_text()
 
@@ -255,22 +271,22 @@ def test_oauth_start_and_callback_share_a_public_origin() -> None:
     assert "getOAuthBaseUrl()" in social_buttons
     assert 'next_public_oauth_api_url: "{{ next_public_api_url }}"' in ansible_vars
     assert (
-        'google_redirect_uri: "https://api.coditent.app/api-proxy/auth/sso/google/callback"'
+        'google_redirect_uri: "https://coditent.app/api-proxy/auth/sso/google/callback"'
         in production_vars
     )
     assert (
-        'linkedin_redirect_uri: "https://api.coditent.app/api-proxy/auth/sso/linkedin/callback"'
+        'linkedin_redirect_uri: "https://coditent.app/api-proxy/auth/sso/linkedin/callback"'
         in production_vars
     )
     expected_google_callback = (
-        'GOOGLE_REDIRECT_URI: "https://api.coditent.app/api-proxy/auth/sso/google/callback"'
+        'GOOGLE_REDIRECT_URI: "https://coditent.app/api-proxy/auth/sso/google/callback"'
     )
     assert production_compose.count(expected_google_callback) == 3
     expected_linkedin_callback = (
-        'LINKEDIN_REDIRECT_URI: "https://api.coditent.app/api-proxy/auth/sso/linkedin/callback"'
+        'LINKEDIN_REDIRECT_URI: "https://coditent.app/api-proxy/auth/sso/linkedin/callback"'
     )
     assert production_compose.count(expected_linkedin_callback) == 3
-    assert 'OAUTH_BROWSER_COOKIE_PATH: "/api-proxy/auth/sso"' in production_compose
+    assert 'OAUTH_BROWSER_COOKIE_PATH: "/"' in production_compose
 
 
 def test_evaluation_browser_routes_have_no_public_http_fallback() -> None:
@@ -281,14 +297,20 @@ def test_evaluation_browser_routes_have_no_public_http_fallback() -> None:
     production = (
         REPO_ROOT / "ansible" / "inventory" / "group_vars" / "production.yml"
     ).read_text()
+    production_vars = yaml.safe_load(production)
 
     assert "34.205.255.37" not in next_config
     assert "34.205.255.37" not in api_client
     assert 'server_name: "api.coditent.app"' in production
     assert 'frontend_url: "https://coditent.app"' in production
-    assert 'cors_origins: "https://coditent.app,https://www.coditent.app"' in production
+    assert set(production_vars["cors_origins"].split(",")) == {
+        "https://coditent.app",
+        "https://www.coditent.app",
+        "https://admin.coditent.app",
+    }
     for config in (root_vercel, web_vercel):
-        assert config["env"]["NEXT_PUBLIC_API_URL"] == (
+        assert config["env"]["NEXT_PUBLIC_API_URL"] == "/api-proxy"
+        assert config["env"]["BACKEND_PROXY_URL"] == (
             "https://api.coditent.app/api-proxy"
         )
         assert config["env"]["NEXT_PUBLIC_OAUTH_API_URL"] == (
@@ -351,6 +373,18 @@ def test_production_automates_trusted_tls_and_redirects_http() -> None:
         in modsecurity_template
     )
     assert '"ctl:ruleEngine=Off"' in modsecurity_template
+    assert 'SecRule REQUEST_METHOD "@streq PUT"' in modsecurity_template
+    assert (
+        'SecRule REQUEST_FILENAME "@streq /api-proxy/candidates/profile"'
+        in modsecurity_template
+    )
+    assert (
+        "ctl:ruleRemoveTargetById=932105;ARGS:headline" in modsecurity_template
+    )
+    assert (
+        "ctl:ruleRemoveTargetById=932105;ARGS:json.headline"
+        in modsecurity_template
+    )
     assert modsecurity_template.index("Include /etc/modsecurity/crs/crs-setup.conf") < (
         modsecurity_template.index("tx.allowed_methods=")
     ) < modsecurity_template.index("Include /usr/share/modsecurity-crs/rules/*.conf")

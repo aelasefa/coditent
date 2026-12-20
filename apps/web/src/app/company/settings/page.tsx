@@ -20,6 +20,7 @@ import { FiBriefcase, FiCheck, FiCreditCard, FiMail, FiMapPin, FiShield } from "
 import { TwoFactorSecurity } from "@/components/security/two-factor-security";
 import { LogoutAllDevices } from "@/components/security/logout-all-devices";
 import { AccountDataControls } from "@/components/security/account-data-controls";
+import { ConnectedAccounts } from "@/components/security/connected-accounts";
 
 // Mirrors apps/api/app/core/permissions.py via lib/permissions.ts. Backend remains authority.
 const MATRIX: Array<{ capability: string; roles: string[] }> = [
@@ -253,7 +254,7 @@ export default function SettingsPage() {
                             </Select>
                             <Input label="Website" type="url" value={form.website ?? ""} onChange={(e) => setForm({ ...form, website: e.target.value })} disabled={!canEditCompany} placeholder="https://example.com" error={websiteError} />
                           </div>
-                          <Textarea label="Company description" rows={4} value={form.description ?? ""} onChange={(e) => setForm({ ...form, description: e.target.value })} disabled={!canEditCompany} helper="Share what your company does and what makes it a strong place to work." />
+                          <Textarea label="Company description" rows={4} value={form.description ?? ""} onChange={(e) => setForm({ ...form, description: e.target.value })} disabled={!canEditCompany} maxLength={10_000} showCount helper="Share what your company does and what makes it a strong place to work." />
                         </section>
 
                         <section className="space-y-4 border-t border-border-subtle p-5 sm:p-6" aria-labelledby="company-location-heading">
@@ -429,7 +430,7 @@ export default function SettingsPage() {
             {
               id: "security",
               label: "Security",
-              content: <div className="space-y-5"><TwoFactorSecurity /><LogoutAllDevices /><AccountDataControls /></div>,
+              content: <div className="space-y-5"><ConnectedAccounts /><TwoFactorSecurity /><LogoutAllDevices /><AccountDataControls /></div>,
             },
           ]}
         />

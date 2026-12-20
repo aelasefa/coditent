@@ -4,7 +4,6 @@ import { resolveAssetUrl } from "@/lib/asset-url";
 import { validateManagedFile, validateManagedFileMetadata } from "@/lib/file-validation";
 
 import { getTrustedDevice, removeToken, removeTrustedDevice } from "@/lib/auth";
-import { AUTH_TOKEN_KEY } from "@/lib/constants";
 import type {
   AdminActivity,
   AdminMutationResult,
@@ -21,6 +20,7 @@ import type {
   TwoFactorStatus,
   User,
 } from "@/lib/types";
+import type { CreateOfferPayload, UpdateOfferPayload } from "@/lib/offer-payload";
 
 export function getApiBaseUrl(): string {
   if (typeof window !== "undefined") {
@@ -90,10 +90,6 @@ function buildLoginRedirect(pathname: string, search: string): string {
 
 api.interceptors.request.use((config) => {
   if (typeof window !== "undefined") {
-    const token = localStorage.getItem(AUTH_TOKEN_KEY);
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
     const method = (config.method ?? "get").toLowerCase();
     if (!["get", "head", "options"].includes(method)) {
       const csrf = document.cookie
@@ -213,8 +209,8 @@ export async function adminLogin(payload: {
   password: string;
 }): Promise<LoginResponse> {
   const { data } = await api.post<LoginResponse>(
-    "/auth/login",
-    { ...payload, trusted_device_token: getTrustedDevice() },
+    "/auth/admin/login",
+    payload,
     skipAuthRedirectConfig
   );
   return data;
@@ -306,6 +302,44 @@ export async function changeAccountPassword(payload: {
   two_factor_code?: string;
 }): Promise<{ detail: string }> {
   const { data } = await api.post("/auth/account/password", payload);
+  return data;
+}
+
+export interface LinkedIdentity {
+  provider: string;
+  email: string | null;
+  connected: boolean;
+  linked_at: string | null;
+}
+
+export interface LinkedIdentities {
+  identities: LinkedIdentity[];
+  password_enabled: boolean;
+}
+
+export interface IdentityVerificationPayload {
+  current_password: string;
+  two_factor_code?: string;
+}
+
+export async function getLinkedIdentities(): Promise<LinkedIdentities> {
+  const { data } = await api.get<LinkedIdentities>("/auth/account/identities");
+  return data;
+}
+
+export async function startGoogleIdentityLink(
+  payload: IdentityVerificationPayload & { popup_origin: string; attempt_id: string },
+  provider: "google" | "linkedin" = "google",
+): Promise<{ authorization_url: string; attempt_id: string }> {
+  const { data } = await api.post(`/auth/account/identities/${provider}/link/start`, payload);
+  return data;
+}
+
+export async function disconnectGoogleIdentity(
+  payload: IdentityVerificationPayload,
+  provider: "google" | "linkedin" = "google",
+): Promise<{ detail: string }> {
+  const { data } = await api.post(`/auth/account/identities/${provider}/disconnect`, payload);
   return data;
 }
 
@@ -407,25 +441,13 @@ export async function getOffers(): Promise<Offer[]> {
   return data.offers;
 }
 
-export async function createOffer(payload: {
-  title: string;
-  company: string;
-  region: string;
-  field: string;
-  type: "JOB" | "INTERNSHIP";
-  description: string;
-  requirements: string;
-  location?: string | null;
-  work_mode?: "remote" | "hybrid" | "on-site" | null;
-  required_skills?: string | null;
-  required_experience?: string | null;
-  education_requirements?: string | null;
-  salary_min?: number | null;
-  salary_max?: number | null;
-  deadline?: string | null;
-  opportunity_status?: "draft" | "active";
-}): Promise<Offer> {
+export async function createOffer(payload: CreateOfferPayload): Promise<Offer> {
   const { data } = await api.post<Offer>("/offers", payload);
+  return data;
+}
+
+export async function updateOffer(offerId: string, payload: UpdateOfferPayload): Promise<Offer> {
+  const { data } = await api.patch<Offer>(`/offers/${offerId}`, payload);
   return data;
 }
 
@@ -535,6 +557,11 @@ export async function deactivateAdminUser(userId: string): Promise<AdminMutation
   return data;
 }
 
+export async function cancelAdminUserDeletion(userId: string): Promise<import("@/lib/types").AccountDeletionRequest> {
+  const { data } = await api.post<import("@/lib/types").AccountDeletionRequest>(`/admin/users/${userId}/cancel-deletion`);
+  return data;
+}
+
 export async function getAdminCompanies(): Promise<import("@/lib/types").Company[]> {
   const { data } = await api.get<{ companies: import("@/lib/types").Company[] }>("/admin/companies");
   return data.companies;
@@ -568,11 +595,6 @@ export async function rejectRecruiter(recruiterId: string): Promise<User> {
 export async function getAdminActivity(): Promise<AdminActivity[]> {
   const { data } = await api.get<{ activity: AdminActivity[] }>("/admin/activity");
   return data.activity;
-}
-
-export async function impersonateUser(userId: string): Promise<TokenResponse> {
-  const { data } = await api.post<TokenResponse>(`/admin/impersonate/${userId}`);
-  return data;
 }
 
 export async function getCompanies(): Promise<import("@/lib/types").Company[]> {
@@ -651,12 +673,32 @@ export async function createFriendSocketTicket(peerId: string): Promise<{ ticket
   return data;
 }
 
-export function getFriendWsUrl(peerId: string, ticket: string): string {
+function getWebSocketBaseUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_WS_URL?.trim().replace(/\/$/, "");
+  if (configured) {
+    if (!/^wss?:\/\//.test(configured)) {
+      throw new Error("NEXT_PUBLIC_WS_URL must use ws:// or wss://");
+    }
+    return configured;
+  }
+
+  // Vercel does not proxy WebSocket upgrades. Keep production chat sockets on
+  // the API ingress even when the public build-time variable is unavailable.
+  if (
+    typeof window !== "undefined" &&
+    (window.location.hostname === "coditent.app" || window.location.hostname === "www.coditent.app")
+  ) {
+    return "wss://api.coditent.app/api-proxy";
+  }
+
   const base = getApiBaseUrl();
-  const wsBase = base.startsWith("/")
+  return base.startsWith("/")
     ? `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}${base}`
     : base.replace(/^https:/, "wss:").replace(/^http:/, "ws:");
-  return `${wsBase}/chat/friends/${peerId}/ws?ticket=${encodeURIComponent(ticket)}`;
+}
+
+export function getFriendWsUrl(peerId: string, ticket: string): string {
+  return `${getWebSocketBaseUrl()}/chat/friends/${peerId}/ws?ticket=${encodeURIComponent(ticket)}`;
 }
 
 export interface CompanyInvitationPayload {
@@ -789,8 +831,8 @@ export async function listFriends(sort: "name" | "recent" = "name"): Promise<{ f
   return data;
 }
 
-export async function searchPeople(query: string, offset = 0): Promise<{ friends: import("@/lib/types").FriendItem[]; total: number }> {
-  const { data } = await api.get("/friends/search", { params: { q: query, limit: 20, offset } });
+export async function searchPeople(query: string, offset = 0, signal?: AbortSignal): Promise<{ friends: import("@/lib/types").FriendItem[]; total: number }> {
+  const { data } = await api.get("/friends/search", { params: { q: query, limit: 20, offset }, signal });
   return data;
 }
 
@@ -991,15 +1033,19 @@ export async function updateApplicationStatus(
   id: string,
   status: string,
   expectedVersion: number,
-  interview?: { scheduledAt: string; notes?: string }
+  interview?: { scheduledAt?: string; notes?: string; timezone?: string; meetingLink?: string; location?: string; action?: "schedule" | "reschedule" | "cancel" }
 ): Promise<{ id: string; status: string; stage_version: number; chat_enabled: boolean }> {
   const { data } = await api.patch(`/applications/${id}`, {
     status,
     expected_version: expectedVersion,
     ...(interview
       ? {
-          interview_scheduled_at: interview.scheduledAt,
+          interview_scheduled_at: interview.scheduledAt || null,
           interview_notes: interview.notes || null,
+          interview_timezone: interview.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+          interview_meeting_link: interview.meetingLink || null,
+          interview_location: interview.location || null,
+          interview_action: interview.action || "schedule",
         }
       : {}),
   });
@@ -1080,11 +1126,7 @@ export async function createRecruitmentSocketTicket(
 }
 
 export function getRecruitmentWsUrl(applicationId: string, ticket: string): string {
-  const base = getApiBaseUrl();
-  const wsBase = base.startsWith("/")
-    ? `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}${base}`
-    : base.replace(/^https:/, "wss:").replace(/^http:/, "ws:");
-  return `${wsBase}/chat/recruitment/${applicationId}/ws?ticket=${encodeURIComponent(ticket)}`;
+  return `${getWebSocketBaseUrl()}/chat/recruitment/${applicationId}/ws?ticket=${encodeURIComponent(ticket)}`;
 }
 
 export async function listNotifications(page = 1, unreadOnly = false): Promise<import("@/lib/types").NotificationPage> {

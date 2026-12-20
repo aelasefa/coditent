@@ -95,7 +95,6 @@ class User(Base):
             "('OWNER', 'ADMIN', 'HR', 'RECRUITER', 'HIRING_MANAGER')",
             name="ck_users_company_role",
         ),
-        Index("ix_users_email", "email"),
         Index("ix_users_role", "role"),
         Index("ix_users_is_active", "is_active"),
     )
@@ -103,6 +102,12 @@ class User(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     email: Mapped[str] = mapped_column(String, unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String, nullable=False)
+    # Explicitly records whether the user knows a usable local password.
+    # OAuth-created accounts still carry a non-usable random hash for legacy
+    # compatibility, so password_hash alone cannot answer this question.
+    password_login_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true(), nullable=False
+    )
     role: Mapped[UserRole] = mapped_column(Enum(UserRole), default=UserRole.CANDIDATE, nullable=False)
     is_approved: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # Account availability is deliberately separate from registration or
@@ -652,7 +657,6 @@ class Friendship(Base):
         ),
         Index("ix_friendships_requester_status", "requester_id", "status"),
         Index("ix_friendships_addressee_status", "addressee_id", "status"),
-        Index("ix_friendships_pair", "pair_low_id", "pair_high_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -687,7 +691,6 @@ class Company(Base):
             "subscription_status IN ('trialing', 'active', 'past_due', 'canceled')",
             name="ck_companies_subscription_status",
         ),
-        Index("ix_companies_name", "name"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -723,7 +726,6 @@ class CompanyInvitation(Base):
             name="ck_company_invitations_status",
         ),
         Index("ix_company_invitations_email", "email"),
-        Index("ix_company_invitations_token_hash", "token_hash", unique=True),
         Index(
             "uq_company_invitations_pending_email",
             text("lower(email)"),
@@ -793,7 +795,6 @@ class EmployeeInvitation(Base):
             name="ck_employee_invitations_role",
         ),
         Index("ix_employee_invitations_email", "email"),
-        Index("ix_employee_invitations_token_hash", "token_hash", unique=True),
         Index(
             "uq_employee_invitations_pending_company_email",
             "company_id",
@@ -825,7 +826,6 @@ class PendingRegistration(Base):
     __tablename__ = "pending_registrations"
     __table_args__ = (
         CheckConstraint("otp_attempts >= 0", name="ck_pending_registrations_otp_attempts"),
-        Index("ix_pending_registrations_email", "email", unique=True),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
@@ -913,6 +913,8 @@ class ChatMessage(Base):
     # which makes duplicates impossible by construction.
     application_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("applications.id", ondelete="CASCADE"), nullable=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    message_kind: Mapped[str] = mapped_column(String(32), default="human", nullable=False)
+    event_key: Mapped[str | None] = mapped_column(String(255), nullable=True, unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
@@ -967,6 +969,10 @@ class Application(Base):
     stage_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     interview_scheduled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     interview_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    interview_timezone: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    interview_meeting_link: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    interview_location: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    interview_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
     status_changed_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, nullable=False
     )

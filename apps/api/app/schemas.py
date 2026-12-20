@@ -162,8 +162,32 @@ class AccountNameUpdate(APIModel):
 
 
 class SensitiveAccountRequest(APIModel):
+    model_config = ConfigDict(extra="forbid")
+
     current_password: str = Field(min_length=1, max_length=128)
     two_factor_code: str | None = Field(default=None, min_length=6, max_length=20)
+
+
+class OAuthIdentityActionRequest(SensitiveAccountRequest):
+    popup_origin: str | None = Field(default=None, max_length=300)
+    attempt_id: str | None = Field(default=None, min_length=8, max_length=120)
+
+
+class LinkedIdentityOut(APIModel):
+    provider: str
+    email: str | None = None
+    connected: bool
+    linked_at: datetime | None = None
+
+
+class LinkedIdentitiesOut(APIModel):
+    identities: list[LinkedIdentityOut]
+    password_enabled: bool
+
+
+class OAuthLinkStartOut(APIModel):
+    authorization_url: str
+    attempt_id: str
 
 
 class EmailChangeRequest(SensitiveAccountRequest):
@@ -341,6 +365,11 @@ class AdminUserUpdate(APIModel):
         if len(cleaned) < 2:
             raise ValueError("Full name must contain at least two characters")
         return cleaned
+
+
+class AdminUserOut(UserOut):
+    deletion_status: Literal["scheduled", "processing", "retry", "completed", "canceled"] | None = None
+    deletion_execute_after: datetime | None = None
 
 
 class AdminMutationOut(APIModel):
@@ -549,6 +578,10 @@ class ApplicationStatusUpdate(APIModel):
     expected_version: int = Field(ge=1)
     interview_scheduled_at: datetime | None = None
     interview_notes: str | None = Field(default=None, max_length=2000)
+    interview_timezone: str | None = Field(default=None, max_length=100)
+    interview_meeting_link: str | None = Field(default=None, max_length=2048)
+    interview_location: str | None = Field(default=None, max_length=500)
+    interview_action: Literal["schedule", "reschedule", "cancel"] = "schedule"
 
     @field_validator("interview_scheduled_at")
     @classmethod
@@ -726,7 +759,7 @@ class CompanyCreate(APIModel):
 
     name: str = Field(min_length=2, max_length=120)
     region: str | None = Field(default=None, max_length=100)
-    description: str | None = Field(default=None, max_length=1000)
+    description: str | None = Field(default=None, max_length=10_000)
     industry: str | None = Field(default=None, max_length=120)
     location: str | None = Field(default=None, max_length=160)
     website: str | None = Field(default=None, max_length=500)
@@ -740,7 +773,7 @@ class CompanyUpdate(APIModel):
 
     name: str | None = Field(default=None, min_length=2, max_length=120)
     region: str | None = Field(default=None, max_length=100)
-    description: str | None = Field(default=None, max_length=1000)
+    description: str | None = Field(default=None, max_length=10_000)
     industry: str | None = Field(default=None, max_length=120)
     location: str | None = Field(default=None, max_length=160)
     website: str | None = Field(default=None, max_length=500)
@@ -1155,6 +1188,7 @@ class ChatMessageOut(APIModel):
     read_at: datetime | None = None
     sender: UserOut | None = None
     application_id: uuid.UUID | None = None
+    message_kind: Literal["human", "application_stage_updated", "interview_scheduled", "interview_rescheduled", "interview_canceled"] = "human"
 
 
 class FriendChatContext(APIModel):
@@ -1197,6 +1231,10 @@ class ConversationSummaryOut(APIModel):
     last_at: datetime | None = None
     unread_count: int = 0
     can_message: bool = True
+    company_id: uuid.UUID | None = None
+    company_name: str | None = None
+    company_logo_url: str | None = None
+    offer_title: str | None = None
 
 
 class ConversationInboxOut(APIModel):
@@ -1283,17 +1321,4 @@ class CVMetaOut(APIModel):
     filename: str | None = None
     content_type: str | None = None
     size_bytes: int | None = None
-
-
-class GDPRDeleteRequest(APIModel):
-    password: str = Field(min_length=1, max_length=128)
-    confirmation: str = Field(pattern="^DELETE MY ACCOUNT$")
-
-
-class GDPRExportOut(APIModel):
-    exported_at: str
-    user_info: UserOut
-    candidate_profile: dict | None = None
-    applications: list[dict] = []
-    audit_logs: list[dict] = []
 

@@ -6,14 +6,17 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Logo } from "@/components/ui/logo";
-import { exchangeOAuthHandoff, getMe, verifyTwoFactor } from "@/lib/api";
+import { verifyTwoFactor } from "@/lib/api";
 import { saveToken, saveTrustedDevice } from "@/lib/auth";
 import { getPostAuthDestination } from "@/lib/candidate-onboarding";
 import {
   isOAuthPopupAck,
   OAUTH_POPUP_ERROR,
   OAUTH_POPUP_SUCCESS,
+  OAUTH_LINK_SUCCESS,
+  isCurrentOAuthPopupAttempt,
   oauthChannelName,
+  oauthPopupAttemptKey,
   type OAuthPopupResult,
 } from "@/lib/oauth-popup";
 import authStyles from "../../../(auth)/login/login-page.module.css";
@@ -33,7 +36,13 @@ const errorMessages: Record<string, string> = {
   google_token_exchange_failed: "Google could not validate this sign-in code. Start a new sign-in attempt.",
   sso_invalid_code: "This sign-in code expired or was already used.",
   sso_token_exchange_failed: "The sign-in provider is temporarily unavailable.",
-  sso_link_confirmation_required: "This email already has a Coditent account. Sign in with your existing password first before connecting this social account.",
+  sso_link_confirmation_required: "This email already has a Coditent account. Sign in using your existing login method, then open Account Settings → Connected Accounts to connect Google.",
+  sso_link_email_mismatch: "Choose the Google account with the same verified email as your Coditent account.",
+  sso_identity_already_linked: "That Google account is already connected to another Coditent account.",
+  sso_link_session_invalid: "Your Coditent session changed or expired. Sign in and start again.",
+  sso_link_session_mismatch: "This connection attempt does not belong to the current Coditent session.",
+  sso_nonce_invalid: "The Google response could not be matched to this connection attempt.",
+  sso_id_token_invalid: "Google returned an identity response that could not be verified.",
 };
 
 export default function SsoCallbackPage() {
@@ -45,6 +54,7 @@ export default function SsoCallbackPage() {
     callbackError: string | null;
     provider: string | null;
     isNewRegistration: boolean;
+    linkedProvider: string | null;
   } | null>(null);
   const [state, setState] = useState<CallbackState>("loading");
   const [errorCode, setErrorCode] = useState<string | null>(null);
@@ -66,6 +76,7 @@ export default function SsoCallbackPage() {
         callbackError: query.get("error"),
         provider: query.get("provider"),
         isNewRegistration: query.get("registration") === "new",
+        linkedProvider: query.get("linked"),
       };
     }
     const {
@@ -74,9 +85,15 @@ export default function SsoCallbackPage() {
       callbackError,
       provider: currentProvider,
       isNewRegistration,
+      linkedProvider,
     } = callbackParamsRef.current;
     const opener = window.opener as Window | null;
     const isNamedPopup = window.name.startsWith("coditent_oauth_");
+    const popupAttemptKey = attemptId ? oauthPopupAttemptKey(attemptId) : "";
+    const isBoundPopup = Boolean(
+      popupAttemptKey &&
+      isCurrentOAuthPopupAttempt(localStorage.getItem(popupAttemptKey)),
+    );
     setProvider(currentProvider);
 
     // Remove the one-time handoff from browser history immediately after parsing it.
@@ -94,6 +111,7 @@ export default function SsoCallbackPage() {
         window.clearTimeout(responseTimer);
         responseTimer = null;
       }
+      if (popupAttemptKey) localStorage.removeItem(popupAttemptKey);
       setState("success");
       closeTimer = window.setTimeout(() => window.close(), 650);
     }
@@ -127,40 +145,8 @@ export default function SsoCallbackPage() {
       return sent;
     }
 
-    async function finishStandalone() {
-      if (!handoffCode) {
-        setErrorCode(callbackError ?? "invalid_sso_callback");
-        setState("error");
-        return;
-      }
-      try {
-        const session = await exchangeOAuthHandoff(handoffCode);
-        if (!active) return;
-        if ("require_2fa" in session) {
-          setMfaChallenge({
-            token: session.mfa_token,
-            isNewRegistration: Boolean(session.is_new_registration),
-          });
-          setState("mfa");
-          return;
-        }
-        saveToken(session.token);
-        const user = await getMe();
-        localStorage.setItem("user", JSON.stringify(user));
-        router.replace(
-          await getPostAuthDestination(queryClient, user, {
-            isNewRegistration: session.is_new_registration,
-          })
-        );
-      } catch {
-        if (!active) return;
-        setErrorCode("sso_session_missing");
-        setState("error");
-      }
-    }
-
     if (callbackError) {
-      if (attemptId) {
+      if (attemptId && (isBoundPopup || isNamedPopup || opener)) {
         sendToParent({
           type: OAUTH_POPUP_ERROR,
           attemptId,
@@ -172,13 +158,45 @@ export default function SsoCallbackPage() {
       return cleanup;
     }
 
-    if (!handoffCode || !attemptId) {
-      void finishStandalone();
+    if (linkedProvider && attemptId) {
+      if (!isBoundPopup && !isNamedPopup && !opener) {
+        setErrorCode("sso_parent_unavailable");
+        setState("error");
+        return cleanup;
+      }
+      window.addEventListener("message", handleAcknowledgement);
+      const sent = sendToParent({
+        type: OAUTH_LINK_SUCCESS,
+        attemptId,
+        provider: linkedProvider,
+      });
+      setState(sent ? "success" : "error");
+      if (!sent) setErrorCode("sso_parent_unavailable");
+      else responseTimer = window.setTimeout(() => {
+        if (!active) return;
+        setErrorCode("sso_parent_unavailable");
+        setState("error");
+      }, 10_000);
       return cleanup;
     }
 
-    if (!isNamedPopup && !opener) {
-      void finishStandalone();
+    if (!handoffCode || !attemptId) {
+      setErrorCode("invalid_sso_callback");
+      setState("error");
+      return cleanup;
+    }
+
+    // Google/Brave may sever window.opener and reset window.name while the
+    // popup crosses origins. The parent stores an attempt-scoped marker on
+    // the Coditent origin so the returning callback is still recognized as
+    // a popup and can complete through BroadcastChannel.
+    if (!isBoundPopup && !isNamedPopup && !opener) {
+      // The browser may withhold the API's short-lived binding cookie on a
+      // cross-site OAuth return. The one-time handoff is therefore accepted
+      // only by the original Coditent popup flow, whose parent owns the
+      // matching attempt marker and BroadcastChannel.
+      setErrorCode("sso_parent_unavailable");
+      setState("error");
       return cleanup;
     }
 
